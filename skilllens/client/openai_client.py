@@ -295,6 +295,8 @@ class LLMClient:
         }
         if self.config.base_url:
             kwargs["base_url"] = self.config.base_url
+            if self.config.base_url.rstrip("/") == "http://39.108.87.179:18080/token/v1":
+                kwargs["default_headers"] = {"Host": "console.cfff.fudan.edu.cn"}
         return AsyncOpenAI(**kwargs)
 
     # -- reasoning params -------------------------------------------------
