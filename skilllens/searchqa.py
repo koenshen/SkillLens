@@ -3,9 +3,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from decimal import Decimal
+import hashlib
 import json
+import math
 import os
 from pathlib import Path
+import random
 import shutil
 
 from skilllens.benchmarks import bird
@@ -26,6 +30,26 @@ Do not repeat the question. Do not include unnecessary explanation in the answer
 
 Example:
 <answer>Abraham Lincoln</answer>"""
+
+
+def sample_train_items(items, keep_ratio, seed):
+    """Draw train rows once before answering, keeping their relative order for Map-Reduce."""
+    if keep_ratio == 1.0:
+        return items, None
+
+    order = list(range(len(items)))
+    random.Random(seed).shuffle(order)
+    count = math.ceil(Decimal(str(keep_ratio)) * len(items))
+    selected = [items[i] for i in sorted(order[:count])]
+    ids = [row["id"] for row in items]
+    selected_ids = [row["id"] for row in selected]
+    return selected, {
+        "sampling_mode": "fixed_random", "train_keep_ratio": keep_ratio, "train_seed": seed,
+        "original_count": len(ids), "selected_count": count, "skipped_count": len(ids) - count,
+        "original_ids_sha256": hashlib.sha256("\n".join(ids).encode()).hexdigest(),
+        "selected_ids_sha256": hashlib.sha256("\n".join(selected_ids).encode()).hexdigest(),
+        "selected_ids": selected_ids, "skipped_ids": [ids[i] for i in sorted(order[count:])],
+    }
 
 
 def user_input(item, benchmark):
@@ -133,10 +157,15 @@ async def run(args, splits):
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
     task_args = {"benchmark": args.benchmark, "db_root": args.db_root}
-    results = await evaluate(client, splits["train"], "", args.workers, out / "train", **task_args)
+    train_items, sampling = sample_train_items(splits["train"], args.train_keep_ratio, args.train_seed)
+    if sampling:
+        (out / "train_sampling.json").write_text(
+            json.dumps({"benchmark": args.benchmark, **sampling}, indent=2) + "\n", encoding="utf-8"
+        )
+    results = await evaluate(client, train_items, "", args.workers, out / "train", **task_args)
     pool = out / "train_trajectories.json"
     pool.write_text(json.dumps({"trajectories": train_trajectories(
-        splits["train"], results, target_config.model, args.benchmark
+        train_items, results, target_config.model, args.benchmark
     )}, ensure_ascii=False), encoding="utf-8")
 
     extract_out = out / "extraction"
@@ -164,6 +193,9 @@ def main(argv=None):
         help="BIRD SQLite databases, each under DB_ID/DB_ID.sqlite")
     parser.add_argument("--check", action="store_true", help="Validate the fixed IDs offline and exit")
     parser.add_argument("--output", type=Path, help="New directory for this run")
+    parser.add_argument("--train-keep-ratio", type=float, default=1.0,
+                        help="Fraction of train questions to answer before extraction (default: all)")
+    parser.add_argument("--train-seed", type=int, default=42, help="Seed for train subsampling only")
     parser.add_argument("--workers", type=int, default=os.environ.get("SKILLOPT_WORKERS", "16"))
     parser.add_argument("--extract-config", type=Path, default=REPO / "configs/examples/seal0_parallel.yaml")
     parser.add_argument("--target-model", help="Override the answering model from the config")
@@ -171,6 +203,8 @@ def main(argv=None):
     parser.add_argument("--provider", choices=["azure", "openai", "vllm"])
     parser.add_argument("--api-style", choices=["responses", "chat"])
     args = parser.parse_args(argv)
+    if not 0 < args.train_keep_ratio <= 1:
+        parser.error("--train-keep-ratio must be in (0, 1]")
     if args.split_dir is None:
         args.split_dir = Path(os.environ.get(f"{args.benchmark.upper()}_SPLIT_DIR")
                               or REPO.parent / "SkillOpt/data" / f"{args.benchmark}_split")
@@ -182,6 +216,9 @@ def main(argv=None):
                 parser.error(f"Missing database for BIRD: {path}")
     if args.check:
         print(f"Fixed {args.benchmark} IDs verified:", {k: len(v) for k, v in splits.items()})
+        train_items, sampling = sample_train_items(splits["train"], args.train_keep_ratio, args.train_seed)
+        if sampling:
+            print("Selected train:", len(train_items), "ID SHA-256:", sampling["selected_ids_sha256"])
         return
     if not args.output or args.workers < 1 or not args.extract_config.is_file():
         parser.error("Set --output, use positive --workers, and supply an existing extraction config")

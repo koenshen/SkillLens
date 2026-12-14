@@ -39,14 +39,37 @@ class FixedBenchmarksTest(unittest.TestCase):
             self.assertEqual(grade("")["ex"], 0)
             self.assertEqual(grade(gold)["ex"], 1)
 
+    def test_sampling_uses_a_local_seed_and_preserves_order(self):
+        for bench, splits in searchqa.FIXED_SPLITS.items():
+            items = [{"id": str(i)} for i in range(splits["train"][0])]
+            full, plan = searchqa.sample_train_items(items, 1.0, 42)
+            self.assertIs(full, items)
+            self.assertIsNone(plan)
+            half, plan = searchqa.sample_train_items(items, 0.5, 42)
+            self.assertEqual((half, plan), searchqa.sample_train_items(items, 0.5, 42))
+            self.assertNotEqual(half, searchqa.sample_train_items(items, 0.5, 43)[0])
+            indices = [int(t["id"]) for t in half]
+            self.assertEqual(indices, sorted(set(indices)))
+            self.assertEqual(len(indices), len(items) // 2, bench)
+            self.assertCountEqual(plan["selected_ids"] + plan["skipped_ids"], [t["id"] for t in items])
+
+    def test_invalid_ratio_rejected_before_loading(self):
+        for value in ("0", "nan", "1.1"):
+            with patch.object(searchqa, "load_splits") as load:
+                with self.assertRaises(SystemExit):
+                    searchqa.main(["--train-keep-ratio", value])
+                load.assert_not_called()
+
     def test_benchmark_reaches_train_extraction_and_both_eval_splits(self):
-        for bench in ("searchqa", "triviaqa", "hotpotqa", "bird"):
-            with self.subTest(bench=bench), TemporaryDirectory() as tmp:
+        for bench, sampled in ((b, flag) for b in searchqa.FIXED_SPLITS for flag in (False, True)):
+            with self.subTest(bench=bench, sampled=sampled), TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 split_data = {s: [{"id": s+"1", "question": "Question?", "context": "known",
                                    "answers": ["x", "right"], "db_id": "sample", "SQL": "SELECT 'A'",
-                                   "prompt": "Schema facts\n" + "p"*6300 + "\nWrite SQL."}]
+                                   "prompt": f"Schema {s}\n" + "p"*6300 + "\nWrite SQL."}]
                               for s in ("train", "val", "test")}
+                split_data["train"] = [dict(split_data["train"][0], id=f"train{i}") for i in range(4)]
+                expected = ["train2", "train3"] if sampled else [f"train{i}" for i in range(4)]
                 db = bird.database_path(root, "sample")
                 db.parent.mkdir()
                 with closing(sqlite3.connect(db)) as conn:
@@ -60,10 +83,12 @@ class FixedBenchmarksTest(unittest.TestCase):
 
                 async def extract(args, **kwargs):
                     self.assertIn(f"input.benchmark={bench}", args.set)
-                    trajectory, = json.loads(Path(args.input).read_text())["trajectories"]
-                    self.assertEqual((trajectory["benchmark"], trajectory["reward"]), (bench, 1))
-                    if bench == "bird":
-                        self.assertIn("EX=1", trajectory["steps"][1]["observation"])
+                    trajectories = json.loads(Path(args.input).read_text())["trajectories"]
+                    self.assertEqual([t["id"] for t in trajectories], expected)
+                    for trajectory in trajectories:
+                        self.assertEqual((trajectory["benchmark"], trajectory["reward"]), (bench, 1))
+                        if bench == "bird":
+                            self.assertIn("EX=1", trajectory["steps"][1]["observation"])
                     result = Path(args.output) / bench / "test-model" / "skill_set.json"
                     result.parent.mkdir(parents=True)
                     result.write_text(json.dumps({"skills": [{"name": "example", "body": "frozen guidance"}]}))
@@ -71,16 +96,24 @@ class FixedBenchmarksTest(unittest.TestCase):
                 with (patch.object(searchqa, "load_splits", return_value=split_data),
                       patch("skilllens.client.openai_client.LLMClient", return_value=Client()),
                       patch("skilllens.cli.extract._run_extract", side_effect=extract)):
-                    searchqa.main(["--benchmark", bench, "--db-root", str(root), "--output", str(out)])
-                self.assertEqual(len(calls), 3)
-                for i,s in enumerate(("train", "val", "test")):
-                    row, = map(json.loads,(out / s / "results.jsonl").read_text().splitlines())
-                    self.assertEqual(row["id"], s+"1")
-                    self.assertEqual(row["ex" if bench == "bird" else "em"], 1)
+                    extra = ["--train-keep-ratio", "0.5", "--train-seed", "43"] if sampled else []
+                    searchqa.main(["--benchmark", bench, "--db-root", str(root), "--output", str(out), *extra])
+                self.assertEqual(len(calls), len(expected) + 2)
+                manifest = out / "train_sampling.json"
+                self.assertEqual(manifest.exists(), sampled)
+                if sampled:
+                    sampling = json.loads(manifest.read_text())
+                    self.assertEqual((sampling["train_seed"], sampling["selected_ids"]), (43, expected))
+                for s in ("train", "val", "test"):
+                    rows = list(map(json.loads, (out / s / "results.jsonl").read_text().splitlines()))
+                    self.assertEqual([r["id"] for r in rows], expected if s == "train" else [s + "1"])
+                    self.assertTrue(all(row["ex" if bench == "bird" else "em"] == 1 for row in rows))
+                phases = ["train"] * len(expected) + ["val", "test"]
+                for phase, messages in zip(phases, calls, strict=True):
                     if bench == "bird":
-                        self.assertEqual(calls[i][1]["content"], split_data[s][0]["prompt"])
-                        self.assertNotIn(split_data[s][0]["SQL"], str(calls[i]))
-                    if i: self.assertIn("frozen guidance", calls[i][0]["content"])
+                        self.assertEqual(messages[1]["content"], split_data[phase][0]["prompt"])
+                        self.assertNotIn(split_data[phase][0]["SQL"], str(messages))
+                    self.assertEqual("frozen guidance" in messages[0]["content"], phase != "train")
 
     def test_bird_reports_client_errors_separately_from_bad_sql(self):
         class Client:
