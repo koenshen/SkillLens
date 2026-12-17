@@ -124,7 +124,7 @@ async def _run_extract(args: argparse.Namespace, *, model_overrides: dict | None
             include_feedback=cfg.extraction.include_feedback,
             max_tool_rounds=cfg.extraction.max_tool_rounds,
             shuffle_trajectories=cfg.extraction.shuffle_trajectories,
-            snapshot_interval=cfg.extraction.snapshot_interval,
+            snapshot_interval=getattr(cfg.extraction, "snapshot_interval", 0),
             output_dir=cfg.output.path,
         )
     elif cfg.extraction.method == "parallel":

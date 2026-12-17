@@ -192,6 +192,13 @@ or differing result counts as zero. Each phase writes `results.jsonl` and
 separately. Extraction uses only training trajectories, with EX as the reward
 and SQL execution feedback. The frozen skill is evaluated on dev and test.
 
+For any fixed benchmark, set `LLM_TRACE_DIR=runs/bird-original/traces` to
+append one JSON line per successful API response to `target.jsonl` (answering)
+or `optimizer.jsonl` (extraction), including retries after invalid JSON and
+every tool round. Tracing is off by default. Use a private directory per run.
+Traces contain the full prompts, answers, any returned reasoning, tool calls
+and provider token usage. Responses API summaries are stored separately.
+
 ## ⚙️ Configuration
 
 YAML configs (`configs/example.yaml`, `configs/examples/*.yaml`) describe each extraction run:

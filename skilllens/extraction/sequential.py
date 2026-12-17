@@ -25,6 +25,7 @@ from skilllens.prompts.sequential import (
 )
 from skilllens.schema.skill import SkillSet
 from skilllens.schema.trajectory import TrajectorySet
+from skilllens.trace_recorder import trace_calls
 
 logger = logging.getLogger(__name__)
 
@@ -137,15 +138,14 @@ class SequentialExtraction(ExtractionMethod):
                 )},
             ]
 
-            final_text, full_msgs, round_stats = (
-                await self.client.chat_with_tools(
+            with trace_calls("optimizer", "sequential"):
+                final_text, full_msgs, round_stats = await self.client.chat_with_tools(
                     messages,
                     tools=store.tool_schemas,
                     tool_handler=store.dispatch,
                     max_rounds=self.max_tool_rounds,
                     finish_tool_name="finish_extraction",
                 )
-            )
 
             # Build log entry
             log_entry = {

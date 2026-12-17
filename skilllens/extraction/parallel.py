@@ -39,6 +39,7 @@ from skilllens.prompts.parallel_reduce import (
 from skilllens.schema.modes import Mode, ModeSet
 from skilllens.schema.skill import SkillSet
 from skilllens.schema.trajectory import Trajectory, TrajectorySet
+from skilllens.trace_recorder import trace_calls
 
 logger = logging.getLogger(__name__)
 
@@ -404,9 +405,8 @@ class ParallelExtraction(ExtractionMethod):
                 ms: ModeSet | None = None
 
                 for attempt in range(1, _MAX_JSON_RETRIES + 1):
-                    response_text, usage = await self.client.chat_with_usage(
-                        messages
-                    )
+                    with trace_calls("optimizer", "map"):
+                        response_text, usage = await self.client.chat_with_usage(messages)
                     total_usage["tokens_in"] += usage.get("tokens_in", 0)
                     total_usage["tokens_out"] += usage.get("tokens_out", 0)
 
@@ -665,7 +665,8 @@ class ParallelExtraction(ExtractionMethod):
         merged: ModeSet | None = None
 
         for attempt in range(1, _MAX_JSON_RETRIES + 1):
-            response_text, usage = await self.client.chat_with_usage(messages)
+            with trace_calls("optimizer", "intermediate_reduce"):
+                response_text, usage = await self.client.chat_with_usage(messages)
             total_usage["tokens_in"] += usage.get("tokens_in", 0)
             total_usage["tokens_out"] += usage.get("tokens_out", 0)
 
@@ -724,13 +725,14 @@ class ParallelExtraction(ExtractionMethod):
             {"role": "user", "content": user},
         ]
 
-        final_text, full_msgs, round_stats = await self.client.chat_with_tools(
-            messages,
-            tools=store.tool_schemas,
-            tool_handler=store.dispatch,
-            max_rounds=self.max_tool_rounds,
-            finish_tool_name="finish_extraction",
-        )
+        with trace_calls("optimizer", "final_reduce"):
+            final_text, full_msgs, round_stats = await self.client.chat_with_tools(
+                messages,
+                tools=store.tool_schemas,
+                tool_handler=store.dispatch,
+                max_rounds=self.max_tool_rounds,
+                finish_tool_name="finish_extraction",
+            )
 
         self._stats["reduce_final_llm_calls"] += 1
         self._stats["reduce_final_tokens_in"] += round_stats["tokens_in"]

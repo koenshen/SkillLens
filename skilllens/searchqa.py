@@ -14,6 +14,7 @@ import shutil
 
 from skilllens.benchmarks import bird
 from skilllens.benchmarks.searchqa import FIXED_SPLITS, format_question, load_splits, score_response
+from skilllens.trace_recorder import trace_calls
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -79,7 +80,8 @@ async def evaluate(client, items, skill, workers, output, *, benchmark="searchqa
                 **score_response(response, item["answers"])}
 
     output.mkdir()
-    results = await asyncio.gather(*(answer(row) for row in items))
+    with trace_calls("target", output.name):
+        results = await asyncio.gather(*(answer(row) for row in items))
     with (output / "results.jsonl").open("w", encoding="utf-8") as stream:
         for row in results:
             stream.write(json.dumps(row, ensure_ascii=False) + "\n")

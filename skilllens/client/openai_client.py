@@ -24,6 +24,8 @@ from tenacity import (
     wait_exponential,
 )
 
+from skilllens.trace_recorder import record_success
+
 # Models that use reasoning and do NOT support temperature / top_p params.
 # They only accept temperature=1 (default), so we simply omit it.
 _REASONING_MODELS = {"gpt-5-mini", "o1", "o1-mini", "o1-preview", "o3", "o3-mini"}
@@ -639,6 +641,7 @@ class LLMClient:
         t0 = time.time()
         response = await self._client.responses.create(**params)
         elapsed = time.time() - t0
+        record_success(params, response)
 
         usage = getattr(response, "usage", None)
         reasoning_tokens = 0
@@ -743,6 +746,7 @@ class LLMClient:
         t0 = time.time()
         response = await self._client.chat.completions.create(**params)
         elapsed = time.time() - t0
+        record_success(params, response)
 
         # Wrap into a Responses-API-like object
         usage = response.usage
