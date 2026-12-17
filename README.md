@@ -107,6 +107,12 @@ SkillLens answers the train questions without a skill, converts all scored respo
 
 For the fixed SearchQA comparison, export `OPENAI_COMPATIBLE_BASE_URL`, `OPENAI_COMPATIBLE_API_KEY`, and `OPENAI_COMPATIBLE_MODEL` to use the same Chat Completions deployment for answering and skill extraction. Set `TARGET_OPENAI_COMPATIBLE_MAX_TOKENS=131072` and `OPTIMIZER_OPENAI_COMPATIBLE_MAX_TOKENS=131072` for the two output budgets. Set `SKILLOPT_WORKERS=24` for train/dev/test answering. The parallel extraction settings still come from the original SEAL-0 YAML.
 
+The fixed benchmark runner applies `REASONING_EFFORT` to both answering and skill extraction.
+Leave it unset to use the YAML value (`medium` in `seal0_parallel.yaml`).
+For `z-ai/glm-5.3-flash` on gateways that reject `medium`, run `export REASONING_EFFORT=""`
+before launching to omit the Chat Completions field and use the gateway default.
+This does not disable thinking. A nonempty value such as `high` is sent as supplied.
+Run `unset REASONING_EFFORT` to restore the YAML setting for future launches.
 
 #### CPU tmux run (2026-11-24, original baseline)
 

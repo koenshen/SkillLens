@@ -53,7 +53,12 @@ def completion(text=None, tool=None, **args):
     })
 
 
-def test_fixed_bird_run_traces_every_response(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("effort", [None, "", "low", "medium", "high", "max"])
+def test_fixed_bird_run_traces_every_response(tmp_path, monkeypatch, capsys, effort):
+    if effort is None:
+        monkeypatch.delenv("REASONING_EFFORT", raising=False)
+    else:
+        monkeypatch.setenv("REASONING_EFFORT", effort)
     out = tmp_path / "result"
     traces = out / "traces"
     monkeypatch.setenv("BIRD_SQL_TIMEOUT", "300")
@@ -98,6 +103,10 @@ def test_fixed_bird_run_traces_every_response(tmp_path, monkeypatch, capsys):
         for row, call in zip(rows, endpoint.await_args_list, strict=True):
             assert row["role"] == role and row["method"] == "SkillLens"
             assert row["response_id"] == "reply" and row["model"] == "served"
+            if effort == "":
+                assert "reasoning_effort" not in call.kwargs
+            else:
+                assert call.kwargs["reasoning_effort"] == ("medium" if effort is None else effort)
             assert row["request"] == call.kwargs and row["usage"] == USAGE
             assert row["response"]["reasoning_content"] == "推理\ntext"
             ids.add(row["call_id"])

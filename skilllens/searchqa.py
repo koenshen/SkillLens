@@ -144,6 +144,8 @@ def model_overrides(args, role):
         settings["llm.api_style"] = api_style
     if model:
         settings["llm.model"] = model
+    if "REASONING_EFFORT" in os.environ:
+        settings["llm.reasoning_effort"] = os.environ["REASONING_EFFORT"]
     return settings
 
 
