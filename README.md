@@ -183,7 +183,10 @@ CPU default is `../bird-text-to-sql-260820/data_dev/dev_databases`. BIRD's
 `--check` verifies all required database files before any model call. The
 answering model receives the complete stored prompt. The scorer executes the
 extracted SQL and reference SQL on the same read-only database under one
-30-second deadline and compares sets of result rows. A syntax error, timeout
+deadline and compares sets of result rows. The shared timeout defaults to
+30 seconds per question. Set `BIRD_SQL_TIMEOUT=300` to allow five minutes in
+train, validation and test. The runner prints the effective timeout and
+requires a positive finite number of seconds. A syntax error, timeout
 or differing result counts as zero. Each phase writes `results.jsonl` and
 `eval_summary.json`; BIRD reports EX, model request errors and SQL errors
 separately. Extraction uses only training trajectories, with EX as the reward

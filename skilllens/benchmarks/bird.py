@@ -1,6 +1,8 @@
 """BIRD execution accuracy for materialized SQLite tasks."""
 from __future__ import annotations
 
+import math
+import os
 import re
 import sqlite3
 import time
@@ -58,7 +60,20 @@ def _authorize(action, arg1, arg2, _database, _trigger):
     return sqlite3.SQLITE_OK
 
 
-def score_response(response: str, gold_sql: str, database: Path, timeout: float = 30.0) -> dict:
+def sql_timeout(timeout: float | None = None) -> float:
+    """Resolve the shared deadline for both queries, in seconds."""
+    error = "BIRD_SQL_TIMEOUT must be a positive finite number of seconds"
+    try:
+        seconds = float(os.environ.get("BIRD_SQL_TIMEOUT", "30") if timeout is None else timeout)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(error) from None
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise ValueError(error)
+    return seconds
+
+
+def score_response(response: str, gold_sql: str, database: Path, timeout: float | None = None) -> dict:
+    timeout = sql_timeout(timeout)
     predicted = extract_sql(response)
     result = {"predicted_sql": predicted, "ex": 0, "exec_status": "error", "exec_error": ""}
     if not predicted:

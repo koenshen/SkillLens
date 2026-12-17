@@ -56,7 +56,7 @@ def user_input(item, benchmark):
     return item["prompt"] if benchmark == "bird" else format_question(item)
 
 
-async def evaluate(client, items, skill, workers, output, *, benchmark="searchqa", db_root=None):
+async def evaluate(client, items, skill, workers, output, *, benchmark="searchqa", db_root=None, sql_timeout=None):
     section = f"## Skill\n{skill.strip()}\n\n" if skill.strip() else ""
     system = skill.strip() if benchmark == "bird" else SYSTEM_PROMPT.format(skill_section=section)
     semaphore = asyncio.Semaphore(workers)
@@ -73,7 +73,7 @@ async def evaluate(client, items, skill, workers, output, *, benchmark="searchqa
                 return {"id": item["id"], "response": "", "error": str(error), "usage": {}, **grades}
             if benchmark == "bird":
                 grades = await asyncio.to_thread(bird.score_response, response, item["SQL"],
-                                                 bird.database_path(db_root, item["db_id"]))
+                                                 bird.database_path(db_root, item["db_id"]), timeout=sql_timeout)
                 return {"id": item["id"], "db_id": item["db_id"], "response": response, "usage": usage, **grades}
         return {"id": item["id"], "response": response, "usage": usage,
                 **score_response(response, item["answers"])}
@@ -157,6 +157,8 @@ async def run(args, splits):
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
     task_args = {"benchmark": args.benchmark, "db_root": args.db_root}
+    if args.benchmark == "bird":
+        task_args["sql_timeout"] = bird.sql_timeout(getattr(args, "sql_timeout", None))
     train_items, sampling = sample_train_items(splits["train"], args.train_keep_ratio, args.train_seed)
     if sampling:
         (out / "train_sampling.json").write_text(
@@ -210,6 +212,11 @@ def main(argv=None):
                               or REPO.parent / "SkillOpt/data" / f"{args.benchmark}_split")
     splits = load_splits(args.split_dir, args.benchmark)
     if args.benchmark == "bird":
+        try:
+            args.sql_timeout = bird.sql_timeout()
+        except ValueError as exc:
+            parser.error(str(exc))
+        print(f"BIRD_SQL_TIMEOUT={args.sql_timeout} seconds per question", flush=True)
         for db_id in sorted({row["db_id"] for rows in splits.values() for row in rows}):
             path = bird.database_path(args.db_root, db_id)
             if not path.is_file():
